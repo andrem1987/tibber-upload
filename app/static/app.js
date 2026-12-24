@@ -20,7 +20,7 @@ async function api(method, path, body) {
 
 const fmt = (ts, opt) => new Intl.DateTimeFormat("de-DE", { timeZone: state.timezone, ...opt }).format(new Date(ts * 1000));
 const when = ts => fmt(ts, { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
-const kwh = v => v.toLocaleString("de-DE") + " kWh";
+const kwh = v => v.toLocaleString("de-DE") + "\u00a0kWh";
 const parts = d => new Date(d + "T12:00:00");
 const deDate = d => parts(d).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
 
@@ -133,7 +133,7 @@ function addTime(value) {
   const row = el("div", { className: "time-row" }, input);
   $("#times").append(row);
   const fp = flatpickr(input, { enableTime: true, noCalendar: true, time_24hr: true, dateFormat: "H:i", defaultDate: value,
-    minuteIncrement: 5, allowInput: true, static: true, disableMobile: true, onChange: summarize }); // static: Picker bleibt im Dialog direkt am Feld
+    minuteIncrement: 1, allowInput: true, static: true, disableMobile: true, onChange: summarize }); // static: Picker bleibt im Dialog direkt am Feld
   timePickers.push(fp);
   if (timePickers.length > 1) row.append(el("button", { type: "button", className: "quiet", textContent: "Entfernen", onclick: () => {
     fp.destroy(); row.remove(); timePickers = timePickers.filter(p => p !== fp); summarize();
