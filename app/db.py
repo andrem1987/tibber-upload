@@ -108,9 +108,13 @@ class Store:
             c.execute("DELETE FROM runs WHERE status != 'ok' AND id <= ? - 1000", (rid,))
             return dict(c.execute("SELECT * FROM runs WHERE id=?", (rid,)).fetchone())
 
-    def runs(self, limit=50) -> list[dict]:
+    def runs(self, limit=50, offset=0) -> list[dict]:
         with self.conn() as c:
-            return [dict(r) for r in c.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,))]
+            return [dict(r) for r in c.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset))]
+
+    def count_runs(self) -> int:
+        with self.conn() as c:
+            return c.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
 
     def last_ok(self) -> dict | None:
         with self.conn() as c:

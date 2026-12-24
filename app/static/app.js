@@ -84,12 +84,52 @@ async function refresh() {
 
   $("#schedules").replaceChildren(...(state.schedules.length ? state.schedules.map(scheduleRow)
     : [el("li", { className: "empty", textContent: "Noch keine Zeitpunkte. Ohne Zeitpunkt sendet die App nur, wenn du es selbst auslöst." })]));
-  $("#runs").replaceChildren(...(state.runs.length ? state.runs.map(r => el("li", {},
-    el("span", { textContent: fmt(r.ts, { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) }),
-    el("span", { className: STATUS[r.status][1], textContent: STATUS[r.status][0] }),
-    el("span", { className: "msg", textContent: (r.value !== null ? `${kwh(r.value)}. ` : "") + `${r.message} (${r.origin})` })))
-    : [el("li", { className: "empty", textContent: "Hier steht später jede Übermittlung mit der Antwort von Tibber." })]));
+  await loadRuns();
 }
+
+/* ---------- Protokoll ---------- */
+let page = 1;
+const expanded = new Set(); // aufgeklappte Einträge bleiben beim automatischen Aktualisieren offen
+
+async function loadRuns(p = page) {
+  const d = await api("GET", `/runs?page=${p}`);
+  page = d.page;
+  $("#runs").replaceChildren(...(d.runs.length ? d.runs.map(runRow)
+    : [el("li", { className: "empty", textContent: "Hier steht später jede Übermittlung mit der Antwort von Tibber." })]));
+  $("#pager").hidden = d.pages < 2;
+  $("#page-info").textContent = `Seite ${d.page} von ${d.pages}`;
+  $("#newer").disabled = d.page <= 1;
+  $("#older").disabled = d.page >= d.pages;
+  markOverflow();
+}
+function runRow(r) {
+  const msg = el("span", { className: "msg", id: `run-${r.id}`, textContent: (r.value !== null ? `${kwh(r.value)}. ` : "") + `${r.message} (${r.origin})` });
+  const btn = el("button", { className: "fold", hidden: true });
+  btn.setAttribute("aria-controls", msg.id);
+  const li = el("li", {},
+    el("span", { textContent: fmt(r.ts, { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" }) }),
+    el("span", { className: STATUS[r.status][1], textContent: STATUS[r.status][0] }), msg, btn);
+  const show = () => {
+    const open = expanded.has(r.id);
+    li.classList.toggle("open", open);
+    btn.setAttribute("aria-expanded", open);
+    btn.ariaLabel = open ? "Text einklappen" : "Ganzen Text anzeigen";
+  };
+  btn.onclick = () => { expanded.has(r.id) ? expanded.delete(r.id) : expanded.add(r.id); show(); };
+  show();
+  return li;
+}
+// Der Pfeil erscheint nur, wenn der Text nicht in eine Zeile passt.
+function markOverflow() {
+  document.querySelectorAll("#runs li:not(.empty)").forEach(li => {
+    const m = $(".msg", li);
+    $(".fold", li).hidden = !li.classList.contains("open") && m.scrollWidth <= m.clientWidth;
+  });
+}
+addEventListener("resize", markOverflow);
+document.fonts?.ready.then(markOverflow);
+$("#newer").onclick = () => loadRuns(page - 1).catch(e => alert(e.message));
+$("#older").onclick = () => loadRuns(page + 1).catch(e => alert(e.message));
 
 function scheduleRow(s) {
   const done = s.repeat === "once" && !s.next_run, name = describe(s);
@@ -196,6 +236,7 @@ $("#send-form").onsubmit = e => {
   busy(e.submitter || $("#send-form .primary"), async () => {
     try {
       const r = await api("POST", "/send", { force: $("#force").checked });
+      page = 1; // neuer Eintrag steht oben auf der ersten Seite
       if (r.status === "ok") $("#send-dialog").close(); else $("#send-error").textContent = r.message;
     } catch (err) { $("#send-error").textContent = err.message; }
     await refresh();

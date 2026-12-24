@@ -36,6 +36,11 @@
   <section>
     <h2>Protokoll</h2>
     <ul id="runs"></ul>
+    <nav id="pager" aria-label="Seiten im Protokoll" hidden>
+      <button id="newer" class="quiet">Neuere</button>
+      <span id="page-info" aria-live="polite"></span>
+      <button id="older" class="quiet">Ältere</button>
+    </nav>
   </section>
   <p id="unprotected" class="note" hidden>Diese Oberfläche hat keinen Passwortschutz. Setze <code>APP_PASSWORD</code> in der Compose-Datei, wenn sie außerhalb deines Heimnetzes erreichbar ist.</p>
 </main>

@@ -28,6 +28,7 @@ TZ_NAME = os.environ.get("TZ") or "Europe/Berlin"
 TZ = ZoneInfo(TZ_NAME)
 USER = os.environ.get("APP_USER") or "admin"
 PASSWORD = os.environ.get("APP_PASSWORD") or ""
+PAGE_SIZE = 25  # Protokolleinträge pro Seite
 STATIC = Path(__file__).parent / "static"
 store = Store(os.environ.get("DB_PATH") or "/data/app.db")
 service = Service(store, TZ)
@@ -142,7 +143,15 @@ def public_settings() -> dict:
 @app.get("/api/state")
 def state():
     return {"settings": public_settings(), "env": store.env_keys(), "schedules": store.schedules(),
-            "runs": store.runs(), "last_ok": store.last_ok(), "timezone": TZ_NAME, "protected": bool(PASSWORD)}
+            "last_ok": store.last_ok(), "timezone": TZ_NAME, "protected": bool(PASSWORD)}
+
+
+@app.get("/api/runs")
+def runs(page: int = 1):
+    total = store.count_runs()
+    pages = max(1, -(-total // PAGE_SIZE))
+    page = min(max(1, page), pages)
+    return {"runs": store.runs(PAGE_SIZE, (page - 1) * PAGE_SIZE), "page": page, "pages": pages, "total": total}
 
 
 @app.put("/api/settings")

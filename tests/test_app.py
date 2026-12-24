@@ -210,3 +210,13 @@ def test_guard(c, monkeypatch):
     assert c.get("/api/state", auth=("admin", "pw")).status_code == 200
     assert c.get("/api/state", headers={"Authorization": "Basic %%%"}).status_code == 401
     assert c.get("/healthz").status_code == 200
+
+
+def test_run_pages(c):
+    assert c.get("/api/runs").json() == {"runs": [], "page": 1, "pages": 1, "total": 0}
+    for i in range(51):
+        main.store.add_run(ts=i, origin="Test", status="error", message=str(i))
+    pages = [c.get(f"/api/runs?page={p}").json() for p in (1, 2, 3, 99, -1)]
+    assert [len(p["runs"]) for p in pages] == [25, 25, 1, 1, 25]
+    assert pages[0]["runs"][0]["message"] == "50" and pages[1]["runs"][0]["message"] == "25"
+    assert pages[3]["page"] == pages[3]["pages"] == 3
