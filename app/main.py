@@ -1,7 +1,5 @@
-import base64
 import logging
 import os
-import secrets
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -11,11 +9,12 @@ from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
 from . import sources
+from .auth import COOKIE, Auth
 from .db import SECRETS, Store
 from .errors import AppError
 from .service import Service, next_run, to_int
@@ -26,12 +25,12 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 
 TZ_NAME = os.environ.get("TZ") or "Europe/Berlin"
 TZ = ZoneInfo(TZ_NAME)
-USER = os.environ.get("APP_USER") or "admin"
-PASSWORD = os.environ.get("APP_PASSWORD") or ""
+PUBLIC = ("/healthz", "/login", "/api/auth", "/api/login", "/api/setup")
 PAGE_SIZE = 25  # Protokolleinträge pro Seite
 STATIC = Path(__file__).parent / "static"
 store = Store(os.environ.get("DB_PATH") or "/data/app.db")
 service = Service(store, TZ)
+auth = Auth(store)
 
 
 @asynccontextmanager
@@ -46,19 +45,14 @@ app = FastAPI(title="Tibber Zählerstand", lifespan=lifespan, docs_url=None, red
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
-    if request.url.path != "/healthz":
-        if PASSWORD:
-            try:
-                user, _, pw = base64.b64decode(
-                    request.headers.get("authorization", "").removeprefix("Basic ")).decode().partition(":")
-            except ValueError:
-                user = pw = ""
-            if not (secrets.compare_digest(user.encode(), USER.encode())
-                    & secrets.compare_digest(pw.encode(), PASSWORD.encode())):
-                return Response("Anmeldung erforderlich", 401, {"WWW-Authenticate": 'Basic realm="Tibber Zaehlerstand"'})
-        # Eigener Header verhindert, dass fremde Webseiten im Browser Aktionen auslösen.
-        if request.method not in ("GET", "HEAD") and request.headers.get("x-app") != "1":
-            return JSONResponse({"detail": "Header X-App fehlt."}, 403)
+    path = request.url.path
+    # Eigener Header verhindert, dass fremde Webseiten im Browser Aktionen auslösen.
+    if request.method not in ("GET", "HEAD") and request.headers.get("x-app") != "1":
+        return JSONResponse({"detail": "Header X-App fehlt."}, 403)
+    if path not in PUBLIC and not path.startswith("/static/") and not auth.valid(request.cookies.get(COOKIE)):
+        if path.startswith("/api/"):
+            return JSONResponse({"detail": "Bitte melde dich an."}, 401)
+        return RedirectResponse("/login", 303)
     response = await call_next(request)
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'")
@@ -75,6 +69,26 @@ async def app_error(_, e: AppError):
 Day = Annotated[str, StringConstraints(pattern=r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")]
 Clock = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
 Repeat = Literal["once", "daily", "weekly", "monthly", "month_end"]
+
+
+User = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+NewPassword = Annotated[str, StringConstraints(min_length=8, max_length=200)]
+
+
+class LoginIn(BaseModel):
+    user: str = Field(max_length=100)
+    password: str = Field(max_length=200)
+    remember: bool = False
+
+
+class SetupIn(BaseModel):
+    user: User
+    password: NewPassword
+
+
+class PasswordIn(BaseModel):
+    current: str = Field(max_length=200)
+    new: NewPassword
 
 
 class SettingsIn(BaseModel):
@@ -139,11 +153,76 @@ def public_settings() -> dict:
     return s
 
 
+# --- Anmeldung ---
+def open_session(request: Request, response: Response, remember: bool):
+    token, ttl = auth.start(remember)
+    https = "https" in (request.url.scheme, request.headers.get("x-forwarded-proto"))
+    response.set_cookie(COOKIE, token, max_age=ttl if remember else None, httponly=True, samesite="lax", secure=https)
+
+
+def check_password(user: str, password: str):
+    ok, wait = auth.attempt(user, password)
+    if wait:
+        raise HTTPException(429, f"Zu viele Fehlversuche. Versuche es in {wait} Sekunden noch einmal.")
+    if not ok:
+        raise HTTPException(403, "Benutzername oder Passwort ist falsch.")
+
+
+@app.get("/api/auth")
+def auth_state():
+    return {"setup": auth.credentials() is None}
+
+
+@app.post("/api/login")
+def login(body: LoginIn, request: Request, response: Response):
+    check_password(body.user.strip(), body.password)
+    open_session(request, response, body.remember)
+    return {"ok": True}
+
+
+@app.post("/api/setup")
+def setup(body: SetupIn, request: Request, response: Response):
+    with auth.lock:
+        if auth.credentials():
+            raise HTTPException(409, "Der Zugang ist schon festgelegt. Lade die Seite neu und melde dich an.")
+        auth.set_account(body.user, body.password)
+    open_session(request, response, False)
+    return {"ok": True}
+
+
+@app.post("/api/logout")
+def logout(request: Request, response: Response):
+    auth.end(request.cookies.get(COOKIE))
+    response.delete_cookie(COOKIE)
+    return {"ok": True}
+
+
+@app.post("/api/password")
+def change_password(body: PasswordIn, request: Request, response: Response):
+    if auth.from_env():
+        raise HTTPException(409, "Das Passwort ist über APP_PASSWORD vorgegeben.")
+    user = auth.credentials()[0]
+    try:
+        check_password(user, body.current)
+    except HTTPException as e:
+        raise HTTPException(e.status_code, "Das aktuelle Passwort ist falsch." if e.status_code == 403 else e.detail) from e
+    auth.set_account(user, body.new)
+    open_session(request, response, True)
+    return {"ok": True}
+
+
+@app.get("/login")
+def login_page(request: Request):
+    if auth.valid(request.cookies.get(COOKIE)):
+        return RedirectResponse("/", 303)
+    return FileResponse(STATIC / "login.html")
+
+
 # --- API ---
 @app.get("/api/state")
 def state():
     return {"settings": public_settings(), "env": store.env_keys(), "schedules": store.schedules(),
-            "last_ok": store.last_ok(), "timezone": TZ_NAME, "protected": bool(PASSWORD)}
+            "last_ok": store.last_ok(), "timezone": TZ_NAME, "password_from_env": auth.from_env()}
 
 
 @app.get("/api/runs")

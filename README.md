@@ -17,11 +17,17 @@ Web-App im Docker-Container, die den Stand deines Stromzählers aus **openHAB** 
 ```bash
 git clone https://github.com/andrem1987/tibber-upload.git
 cd tibber-upload
-cp .env.example .env    # APP_PASSWORD setzen
+cp .env.example .env
 docker compose up -d --build
 ```
 
-Danach `http://<server>:8090` öffnen und dich mit `admin` und deinem `APP_PASSWORD` anmelden.
+Danach `http://<server>:8090` öffnen und **gleich** Benutzername und Passwort festlegen: Das kann, wer die Seite als Erstes aufruft. Alternativ gibst du den Zugang mit `APP_USER` und `APP_PASSWORD` in der `.env` vor.
+
+Passwort vergessen? Dieser Befehl löscht den Zugang, Einstellungen und Zeitpunkte bleiben erhalten:
+
+```bash
+docker compose exec tibber-upload python -m app.reset_password
+```
 
 ## Einrichtung
 
@@ -40,7 +46,7 @@ Das Item muss den gesamten Zählerstand des Bezugs liefern (OBIS 1.8.0), nicht d
 | Variable | Standard | Bedeutung |
 |---|---|---|
 | `TZ` | `Europe/Berlin` | Zeitzone aller Zeitpunkte |
-| `APP_USER`, `APP_PASSWORD` | `admin`, leer | Zugang zur Oberfläche; ohne Passwort ist sie offen |
+| `APP_USER`, `APP_PASSWORD` | `admin`, leer | Fester Zugang zur Oberfläche; ohne Passwort wird er beim ersten Aufruf festgelegt |
 | `TIBBER_EMAIL`, `TIBBER_PASSWORD` | leer | Tibber-Zugang, hat Vorrang vor der Oberfläche |
 | `SOURCE` | `openhab` | `openhab` oder `homeassistant` |
 | `SOURCE_URL`, `SOURCE_TOKEN`, `SOURCE_ITEM` | leer | Quelle, hat Vorrang vor der Oberfläche |
@@ -49,7 +55,8 @@ Das Item muss den gesamten Zählerstand des Bezugs liefern (OBIS 1.8.0), nicht d
 ## Sicherheit und Daten
 
 - Alles liegt in `./data/app.db`. In der Oberfläche eingetragene Zugangsdaten stehen dort **unverschlüsselt** (Dateirechte 600), das gilt auch für Backups. Die Oberfläche zeigt sie nie an.
-- `APP_PASSWORD` setzen und die App von außen nur über HTTPS erreichbar machen. Traefik-Labels stehen auskommentiert in der `compose.yml`.
+- Das Passwort der Oberfläche wird nur als Hash gespeichert, wenn du es dort festlegst. Nach fünf Fehlversuchen ist nur noch alle 30 Sekunden eine Anmeldung möglich.
+- Die App von außen nur über HTTPS erreichbar machen. Traefik-Labels stehen auskommentiert in der `compose.yml`.
 
 ## Monitoring
 

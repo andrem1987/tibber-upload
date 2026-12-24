@@ -11,6 +11,7 @@ async function api(method, path, body) {
   try {
     r = await fetch("/api" + path, { method, headers: { "Content-Type": "application/json", "X-App": "1" }, body: body && JSON.stringify(body) });
   } catch { throw new Error("Die App ist nicht erreichbar. Läuft der Container?"); }
+  if (r.status === 401) { location.href = "/login"; return new Promise(() => {}); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail
     : Array.isArray(data.detail) ? "Ungültige Eingabe bei: " + data.detail.map(d => d.loc.slice(1).join(" ")).join(", ")
@@ -80,7 +81,7 @@ async function refresh() {
   $("#next").textContent = next.length ? when(Math.min(...next)) : "Kein Zeitpunkt aktiv";
   const l = state.last_ok;
   $("#last").textContent = l ? `${kwh(l.value)} am ${when(l.ts)}` : "Noch nichts gesendet";
-  $("#unprotected").hidden = state.protected;
+  $("#open-password").hidden = state.password_from_env;
 
   $("#schedules").replaceChildren(...(state.schedules.length ? state.schedules.map(scheduleRow)
     : [el("li", { className: "empty", textContent: "Noch keine Zeitpunkte. Ohne Zeitpunkt sendet die App nur, wenn du es selbst auslöst." })]));
@@ -313,6 +314,20 @@ $("#settings-dialog").onclose = () => refresh().then(loadReading).catch(() => {}
 sf.onsubmit = async e => {
   e.preventDefault();
   try { await saveSettings(); $("#settings-dialog").close(); } catch (err) { $("#set-error").textContent = err.message; }
+};
+
+/* ---------- Zugang ---------- */
+$("#logout").onclick = () => api("POST", "/logout").then(() => { location.href = "/login"; }, e => alert(e.message));
+const pf = $("#password-form");
+$("#open-password").onclick = () => { pf.reset(); $("#pw-error").textContent = ""; $("#settings-dialog").close(); $("#password-dialog").showModal(); };
+pf.onsubmit = e => {
+  e.preventDefault();
+  const f = pf.elements, out = $("#pw-error");
+  if (f.new.value !== f.repeat.value) { out.textContent = "Die neuen Passwörter stimmen nicht überein."; return; }
+  busy($(".primary", pf), async () => {
+    try { await api("POST", "/password", { current: f.current.value, new: f.new.value }); $("#password-dialog").close(); }
+    catch (err) { out.textContent = err.message; }
+  });
 };
 
 drawCounter(null);

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Anmelden – Tibber Zählerstand</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login">
+<main>
+  <form id="login" hidden>
+    <img src="/static/icon.svg" alt="" width="48" height="48">
+    <h1>Tibber Zählerstand</h1>
+    <p id="intro" class="note" hidden>Lege fest, womit du dich künftig anmeldest.</p>
+    <label>Benutzername <input name="user" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label><span id="pw-label">Passwort</span> <input name="password" type="password" autocomplete="current-password" required></label>
+    <label id="repeat-box" hidden>Passwort wiederholen <input name="repeat" type="password" autocomplete="new-password"></label>
+    <label class="check"><input name="remember" type="checkbox"> 30 Tage angemeldet bleiben</label>
+    <p class="error" id="error" role="alert"></p>
+    <button type="submit" class="primary">Anmelden</button>
+  </form>
+  <p id="offline" class="error" role="alert"></p>
+</main>
+<script src="/static/login.js"></script>
+</body>
+</html>

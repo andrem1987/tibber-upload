@@ -99,3 +99,10 @@ legend{float:left;width:100%;font-weight:600;padding:0}legend+*{clear:both}
 .flatpickr-time input{margin:0;border:0;background:transparent;font-size:1.2rem}
 .flatpickr-time input:hover,.flatpickr-time input:focus{background:var(--housing)}
 .time-row .flatpickr-calendar::before,.time-row .flatpickr-calendar::after{display:none}
+
+/* Anmeldung */
+.login main{min-height:100dvh;display:grid;place-content:center;justify-items:center;padding-block:1.5rem}
+.login form{width:min(23rem,calc(100vw - 2.5rem));background:var(--plate);border:1px solid var(--line);border-radius:10px;padding:2rem 1.75rem}
+.login img{display:block;margin:0 auto .75rem}
+.login h1,.login .note{text-align:center}
+.login [type=submit]{width:100%;margin-top:.5rem}

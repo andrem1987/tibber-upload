@@ -11,7 +11,7 @@ services:
     environment:
       TZ: Europe/Berlin
       APP_USER: ${APP_USER:-admin}
-      # Leer = kein Passwortschutz
+      # Leer = Zugang beim ersten Aufruf in der Oberfläche festlegen
       APP_PASSWORD: ${APP_PASSWORD:-}
       # Optional, sonst in der Oberfläche eintragen:
       TIBBER_EMAIL: ${TIBBER_EMAIL:-}

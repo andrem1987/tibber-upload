@@ -2,6 +2,7 @@
 import json
 import os
 import sqlite3
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -29,6 +30,8 @@ ENV = {k: k.upper() for k in (
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), user TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (key TEXT PRIMARY KEY, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS schedules (
   id INTEGER PRIMARY KEY, repeat TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1, next_run REAL, retry_at REAL, attempt INTEGER NOT NULL DEFAULT 0);
@@ -74,6 +77,34 @@ class Store:
                 if k in DEFAULTS:
                     c.execute("INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                               (k, json.dumps(v)))
+
+    # --- Zugang und Sitzungen ---
+    def account(self) -> tuple[str, str] | None:
+        with self.conn() as c:
+            r = c.execute("SELECT user, hash FROM account").fetchone()
+        return (r["user"], r["hash"]) if r else None
+
+    def save_account(self, user: str, digest: str):
+        with self.conn() as c:
+            c.execute("INSERT OR REPLACE INTO account VALUES (1,?,?)", (user, digest))
+
+    def delete_account(self):
+        with self.conn() as c:
+            c.execute("DELETE FROM account")
+            c.execute("DELETE FROM sessions")
+
+    def add_session(self, key: str, expires: float):
+        with self.conn() as c:
+            c.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))
+            c.execute("INSERT INTO sessions VALUES (?,?)", (key, expires))
+
+    def session_valid(self, key: str) -> bool:
+        with self.conn() as c:
+            return bool(c.execute("SELECT 1 FROM sessions WHERE key=? AND expires>?", (key, time.time())).fetchone())
+
+    def delete_session(self, key: str):
+        with self.conn() as c:
+            c.execute("DELETE FROM sessions WHERE key=?", (key,))
 
     # --- Zeitpunkte ---
     def schedules(self) -> list[dict]:

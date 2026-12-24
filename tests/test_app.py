@@ -28,12 +28,15 @@ def servers():
 
 
 @pytest.fixture
-def c():
+def c(monkeypatch):
     mock.reset()
+    monkeypatch.setenv("APP_PASSWORD", "test-passwort")
+    monkeypatch.setattr(main, "auth", main.Auth(main.store))
     with main.store.conn() as db:
-        for t in ("settings", "schedules", "runs"):
+        for t in ("settings", "schedules", "runs", "account", "sessions"):
             db.execute(f"DELETE FROM {t}")
     c = TestClient(main.app, headers={"X-App": "1"})  # ohne "with": der Zeitplaner-Thread startet nicht
+    assert c.post("/api/login", json=dict(user="admin", password="test-passwort")).status_code == 200
     r = c.put("/api/settings", json=dict(source="openhab", source_url=MOCK, source_item="Stromzaehler_Bezug",
                                          tibber_email="a@b.de", tibber_password="geheim"))
     assert r.status_code == 200
@@ -203,13 +206,71 @@ def test_paused(c):
     assert not main.store.runs()
 
 
-def test_guard(c, monkeypatch):
-    assert TestClient(main.app).post("/api/send", json={}).status_code == 403
-    monkeypatch.setattr(main, "PASSWORD", "pw")
+def anon(**kw):
+    return TestClient(main.app, headers={"X-App": "1"}, follow_redirects=False, **kw)
+
+
+def test_guard(c):
+    a = anon()
+    assert a.get("/").headers["location"] == "/login"
+    for method, path in (("GET", "/api/state"), ("GET", "/api/runs"), ("POST", "/api/send"), ("PUT", "/api/settings"),
+                         ("POST", "/api/password"), ("DELETE", "/api/schedules/1")):
+        assert a.request(method, path, json={}).status_code == 401
+    assert a.get("/healthz").status_code == a.get("/login").status_code == a.get("/static/login.js").status_code == 200
+    a.cookies.set(main.COOKIE, "erfunden")
+    assert a.get("/api/state").status_code == 401
+    assert c.post("/api/send", json={}, headers={"X-App": ""}).status_code == 403
+    assert a.post("/api/setup", json=dict(user="x", password="12345678")).status_code == 409
+
+
+def test_login_logout_and_cookie(c):
+    a = anon()
+    assert a.post("/api/login", json=dict(user="admin", password="falsch")).status_code == 403
+    assert a.post("/api/login", json=dict(user="anderer", password="test-passwort")).status_code == 403
+    r = a.post("/api/login", json=dict(user="admin", password="test-passwort"))
+    cookie = r.headers["set-cookie"]
+    assert "HttpOnly" in cookie and "SameSite=lax" in cookie and "Max-Age" not in cookie and "Secure" not in cookie
+    r = a.post("/api/login", json=dict(user="admin", password="test-passwort", remember=True), headers={"X-Forwarded-Proto": "https"})
+    assert "Max-Age=2592000" in r.headers["set-cookie"] and "Secure" in r.headers["set-cookie"]
+    old = c.cookies[main.COOKIE]
+    c.post("/api/logout")
+    c.cookies.set(main.COOKIE, old)
+    assert c.get("/api/state").status_code == 401   # auch serverseitig beendet
+
+
+def test_expired_and_changed_password(c, monkeypatch):
+    assert c.get("/api/state").status_code == 200
+    monkeypatch.setenv("APP_PASSWORD", "neues-passwort")
     assert c.get("/api/state").status_code == 401
-    assert c.get("/api/state", auth=("admin", "pw")).status_code == 200
-    assert c.get("/api/state", headers={"Authorization": "Basic %%%"}).status_code == 401
-    assert c.get("/healthz").status_code == 200
+    monkeypatch.setenv("APP_PASSWORD", "test-passwort")
+    with main.store.conn() as db:
+        db.execute("UPDATE sessions SET expires=1")
+    assert c.get("/api/state").status_code == 401
+
+
+def test_throttle(c):
+    a = anon()
+    for _ in range(5):
+        assert a.post("/api/login", json=dict(user="admin", password="x")).status_code == 403
+    assert a.post("/api/login", json=dict(user="admin", password="test-passwort")).status_code == 429
+    main.auth.blocked_until = 0
+    assert a.post("/api/login", json=dict(user="admin", password="test-passwort")).status_code == 200
+
+
+def test_setup_and_change(c, monkeypatch):
+    monkeypatch.delenv("APP_PASSWORD")
+    a, b = anon(), anon()
+    assert a.get("/api/auth").json() == {"setup": True} and a.get("/api/state").status_code == 401
+    assert a.post("/api/setup", json=dict(user="andre", password="kurz")).status_code == 422
+    assert a.post("/api/setup", json=dict(user="andre", password="lang-genug")).status_code == 200
+    assert a.get("/api/state").status_code == 200 and "lang-genug" not in str(main.store.account())
+    assert b.post("/api/setup", json=dict(user="x", password="lang-genug")).status_code == 409
+    assert b.post("/api/login", json=dict(user="andre", password="lang-genug")).status_code == 200
+    assert a.post("/api/password", json=dict(current="falsch", new="noch-laenger")).status_code == 403
+    assert a.post("/api/password", json=dict(current="lang-genug", new="noch-laenger")).status_code == 200
+    assert a.get("/api/state").status_code == 200 and b.get("/api/state").status_code == 401
+    main.store.delete_account()
+    assert a.get("/api/state").status_code == 401 and a.get("/api/auth").json() == {"setup": True}
 
 
 def test_run_pages(c):

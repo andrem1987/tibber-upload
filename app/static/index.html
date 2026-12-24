@@ -12,7 +12,8 @@
 <body>
 <header>
   <h1>Tibber Zählerstand</h1>
-  <button id="open-settings" class="quiet">Einstellungen</button>
+  <div><button id="open-settings" class="quiet">Einstellungen</button>
+  <button id="logout" class="quiet">Abmelden</button></div>
 </header>
 <main>
   <section class="meter" aria-label="Aktueller Zählerstand">
@@ -42,7 +43,6 @@
       <button id="older" class="quiet">Ältere</button>
     </nav>
   </section>
-  <p id="unprotected" class="note" hidden>Diese Oberfläche hat keinen Passwortschutz. Setze <code>APP_PASSWORD</code> in der Compose-Datei, wenn sie außerhalb deines Heimnetzes erreichbar ist.</p>
 </main>
 
 <dialog id="schedule-dialog" aria-labelledby="sd-title">
@@ -111,7 +111,19 @@
       <label>Verpasste Termine nachholen, bis zu Stunden <input name="catchup_hours" type="number" min="0" max="168"></label>
     </fieldset>
     <p class="error" id="set-error" role="alert"></p>
-    <div class="actions"><button type="submit" class="primary">Speichern</button><button type="button" class="quiet" data-close>Schließen</button></div>
+    <div class="actions"><button type="submit" class="primary">Speichern</button><button type="button" class="quiet" data-close>Schließen</button><button type="button" class="quiet" id="open-password">Passwort ändern</button></div>
+  </form>
+</dialog>
+
+<dialog id="password-dialog" aria-labelledby="pw-title">
+  <form method="dialog" id="password-form">
+    <h2 id="pw-title">Passwort ändern</h2>
+    <label>Aktuelles Passwort <input name="current" type="password" autocomplete="current-password" required></label>
+    <label>Neues Passwort (mindestens 8 Zeichen) <input name="new" type="password" autocomplete="new-password" minlength="8" required></label>
+    <label>Neues Passwort wiederholen <input name="repeat" type="password" autocomplete="new-password" required></label>
+    <p class="hint">Alle anderen angemeldeten Geräte werden abgemeldet.</p>
+    <p class="error" id="pw-error" role="alert"></p>
+    <div class="actions"><button type="submit" class="primary">Passwort ändern</button><button type="button" class="quiet" data-close>Abbrechen</button></div>
   </form>
 </dialog>
 
