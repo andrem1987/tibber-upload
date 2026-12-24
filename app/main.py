@@ -1,0 +1,236 @@
+import base64
+import logging
+import os
+import secrets
+import threading
+import time
+from contextlib import asynccontextmanager
+from datetime import date
+from pathlib import Path
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, StringConstraints
+
+from . import sources
+from .db import SECRETS, Store
+from .errors import AppError
+from .service import Service, next_run, to_int
+from .tibber import Tibber
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+TZ_NAME = os.environ.get("TZ") or "Europe/Berlin"
+TZ = ZoneInfo(TZ_NAME)
+USER = os.environ.get("APP_USER") or "admin"
+PASSWORD = os.environ.get("APP_PASSWORD") or ""
+STATIC = Path(__file__).parent / "static"
+store = Store(os.environ.get("DB_PATH") or "/data/app.db")
+service = Service(store, TZ)
+
+
+@asynccontextmanager
+async def lifespan(_):
+    threading.Thread(target=service.loop, daemon=True).start()
+    yield
+    service.stop.set()
+
+
+app = FastAPI(title="Tibber Zählerstand", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    if request.url.path != "/healthz":
+        if PASSWORD:
+            try:
+                user, _, pw = base64.b64decode(
+                    request.headers.get("authorization", "").removeprefix("Basic ")).decode().partition(":")
+            except ValueError:
+                user = pw = ""
+            if not (secrets.compare_digest(user.encode(), USER.encode())
+                    & secrets.compare_digest(pw.encode(), PASSWORD.encode())):
+                return Response("Anmeldung erforderlich", 401, {"WWW-Authenticate": 'Basic realm="Tibber Zaehlerstand"'})
+        # Eigener Header verhindert, dass fremde Webseiten im Browser Aktionen auslösen.
+        if request.method not in ("GET", "HEAD") and request.headers.get("x-app") != "1":
+            return JSONResponse({"detail": "Header X-App fehlt."}, 403)
+    response = await call_next(request)
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'")
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+@app.exception_handler(AppError)
+async def app_error(_, e: AppError):
+    return JSONResponse({"detail": str(e)}, 502)
+
+
+# --- Modelle ---
+Day = Annotated[str, StringConstraints(pattern=r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")]
+Clock = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
+Repeat = Literal["once", "daily", "weekly", "monthly", "month_end"]
+
+
+class SettingsIn(BaseModel):
+    source: Literal["openhab", "homeassistant"] | None = None
+    source_url: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^(https?://\S+)?$")] | None = None
+    source_token: str | None = None
+    source_item: Annotated[str, StringConstraints(strip_whitespace=True)] | None = None
+    source_verify_tls: bool | None = None
+    source_unit: Literal["Wh", "kWh", "MWh"] | None = None
+    tibber_email: Annotated[str, StringConstraints(strip_whitespace=True)] | None = None
+    tibber_password: str | None = None
+    tibber_meter_id: str | None = None
+    tibber_register_id: str | None = None
+    rounding: Literal["down", "half_up"] | None = None
+    max_kwh_per_day: float | None = Field(None, ge=0, le=100000)
+    retry_count: int | None = Field(None, ge=0, le=50)
+    retry_minutes: int | None = Field(None, ge=1, le=720)
+    catchup_hours: float | None = Field(None, ge=0, le=168)
+
+
+class SchedulesIn(BaseModel):
+    repeat: Repeat
+    dates: list[Day] = Field(min_length=1, max_length=366)
+    times: list[Clock] = Field(min_length=1, max_length=24)
+
+
+class ScheduleIn(BaseModel):
+    repeat: Repeat
+    date: Day
+    time: Clock
+
+
+class EnabledIn(BaseModel):
+    enabled: bool
+
+
+class SendIn(BaseModel):
+    force: bool = False
+
+
+def compute(repeat: str, day: str, hhmm: str) -> float:
+    try:
+        nxt = next_run(repeat, day, hhmm, time.time(), TZ)
+    except ValueError as e:
+        raise HTTPException(422, f"Das Datum {day} gibt es nicht.") from e
+    if nxt is None:
+        raise HTTPException(422, f"Der Zeitpunkt {day[8:]}.{day[5:7]}.{day[:4]} {hhmm} liegt in der Vergangenheit.")
+    return nxt
+
+
+def key(repeat: str, day: str, hhmm: str) -> tuple:
+    """Zwei Zeitpunkte mit gleichem Schlüssel lösen zur selben Zeit aus."""
+    d = date.fromisoformat(day)
+    part = {"once": day, "daily": "", "weekly": d.weekday(), "monthly": d.day, "month_end": ""}[repeat]
+    return repeat, part, hhmm
+
+
+def public_settings() -> dict:
+    s = store.settings()
+    for k in SECRETS:
+        s[f"{k}_set"] = bool(s.pop(k))
+    return s
+
+
+# --- API ---
+@app.get("/api/state")
+def state():
+    return {"settings": public_settings(), "env": store.env_keys(), "schedules": store.schedules(),
+            "runs": store.runs(), "last_ok": store.last_ok(), "timezone": TZ_NAME, "protected": bool(PASSWORD)}
+
+
+@app.put("/api/settings")
+def put_settings(body: SettingsIn):
+    # Leere Geheimnisse bedeuten „unverändert lassen“, das Formular zeigt sie nie an.
+    store.save_settings({k: v for k, v in body.model_dump(exclude_none=True).items() if v != "" or k not in SECRETS})
+    return public_settings()
+
+
+@app.get("/api/reading")
+def reading():
+    cfg = store.settings()
+    kwh = sources.read_kwh(cfg)
+    return {"kwh": kwh, "value": to_int(kwh, cfg["rounding"])}
+
+
+@app.get("/api/items")
+def items():
+    return sources.list_items(store.settings())
+
+
+@app.post("/api/tibber/meters")
+def meters():
+    return Tibber(store.settings()).meters()
+
+
+@app.post("/api/schedules")
+def add_schedules(body: SchedulesIn):
+    seen = {key(s["repeat"], s["date"], s["time"]) for s in store.schedules() if s["next_run"]}
+    new = []
+    for day in sorted(set(body.dates)):
+        for hhmm in sorted(set(body.times)):
+            nxt = compute(body.repeat, day, hhmm)
+            k = key(body.repeat, day, hhmm)
+            if k not in seen:
+                seen.add(k)
+                new.append((body.repeat, day, hhmm, nxt))
+    for row in new:
+        store.add_schedule(*row)
+    return {"added": len(new)}
+
+
+def existing(sid: int) -> dict:
+    s = store.schedule(sid)
+    if not s:
+        raise HTTPException(404, "Diesen Zeitpunkt gibt es nicht mehr.")
+    return s
+
+
+@app.put("/api/schedules/{sid}")
+def edit_schedule(sid: int, body: ScheduleIn):
+    existing(sid)
+    nxt = compute(body.repeat, body.date, body.time)
+    store.update_schedule(sid, repeat=body.repeat, date=body.date, time=body.time, enabled=1,
+                          next_run=nxt, retry_at=None, attempt=0)
+    return {"ok": True}
+
+
+@app.patch("/api/schedules/{sid}")
+def toggle_schedule(sid: int, body: EnabledIn):
+    s = existing(sid)
+    nxt = compute(s["repeat"], s["date"], s["time"]) if body.enabled else s["next_run"]
+    store.update_schedule(sid, enabled=int(body.enabled), next_run=nxt, retry_at=None, attempt=0)
+    return {"ok": True}
+
+
+@app.delete("/api/schedules/{sid}")
+def delete_schedule(sid: int):
+    store.delete_schedule(sid)
+    return {"ok": True}
+
+
+@app.post("/api/send")
+def send(body: SendIn):
+    return service.send("Manuell", body.force)[0]
+
+
+@app.get("/healthz")
+def healthz():
+    """Für Docker und Monitoring; enthält nur den Status der letzten Übermittlung."""
+    last = store.runs(1)
+    return {"status": "ok", "last_run": last[0]["status"] if last else None,
+            "last_run_ts": last[0]["ts"] if last else None}
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")

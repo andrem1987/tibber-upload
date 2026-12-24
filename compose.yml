@@ -1,0 +1,33 @@
+services:
+  tibber-upload:
+    build: .
+    image: tibber-upload
+    container_name: tibber-upload
+    restart: unless-stopped
+    ports:
+      - "8090:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      TZ: Europe/Berlin
+      APP_USER: ${APP_USER:-admin}
+      # Leer = kein Passwortschutz
+      APP_PASSWORD: ${APP_PASSWORD:-}
+      # Optional, sonst in der Oberfläche eintragen:
+      TIBBER_EMAIL: ${TIBBER_EMAIL:-}
+      TIBBER_PASSWORD: ${TIBBER_PASSWORD:-}
+      SOURCE_TOKEN: ${SOURCE_TOKEN:-}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    # Hinter Traefik: "ports" entfernen, Labels und Netzwerke einkommentieren und anpassen.
+    # labels:
+    #   traefik.enable: "true"
+    #   traefik.http.routers.tibber-upload.rule: Host(`tibber.example.org`)
+    #   traefik.http.routers.tibber-upload.entrypoints: websecure
+    #   traefik.http.routers.tibber-upload.tls.certresolver: letsencrypt
+    #   traefik.http.services.tibber-upload.loadbalancer.server.port: "8080"
+    # networks: [proxy]
+
+# networks:
+#   proxy:
+#     external: true

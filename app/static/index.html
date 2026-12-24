@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Tibber Zählerstand</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/vendor/flatpickr.min.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>Tibber Zählerstand</h1>
+  <button id="open-settings" class="quiet">Einstellungen</button>
+</header>
+<main>
+  <section class="meter" aria-label="Aktueller Zählerstand">
+    <div class="counter" id="counter" role="img" aria-label="Noch kein Zählerstand"></div>
+    <p id="reading-note" class="note" aria-live="polite"></p>
+    <dl>
+      <div><dt>Nächste Übermittlung</dt><dd id="next">–</dd></div>
+      <div><dt>Zuletzt gesendet</dt><dd id="last">–</dd></div>
+    </dl>
+    <div class="actions">
+      <button id="send" class="primary">Jetzt senden</button>
+      <button id="refresh" class="quiet">Neu ablesen</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Zeitpunkte</h2><button id="add">Zeitpunkte hinzufügen</button></div>
+    <ul id="schedules"></ul>
+  </section>
+
+  <section>
+    <h2>Protokoll</h2>
+    <ul id="runs"></ul>
+  </section>
+  <p id="unprotected" class="note" hidden>Diese Oberfläche hat keinen Passwortschutz. Setze <code>APP_PASSWORD</code> in der Compose-Datei, wenn sie außerhalb deines Heimnetzes erreichbar ist.</p>
+</main>
+
+<dialog id="schedule-dialog" aria-labelledby="sd-title">
+  <form method="dialog" id="schedule-form">
+    <h2 id="sd-title">Zeitpunkte hinzufügen</h2>
+    <label>Wiederholung
+      <select id="repeat">
+        <option value="once">Einmalig</option>
+        <option value="daily">Täglich</option>
+        <option value="weekly">Wöchentlich</option>
+        <option value="monthly">Monatlich am gewählten Tag</option>
+        <option value="month_end">Monatlich am letzten Tag</option>
+      </select>
+    </label>
+    <div class="pickers">
+      <div id="date-box"><span class="lbl" id="date-label">Tage</span><input id="dates" aria-labelledby="date-label"></div>
+      <div>
+        <span class="lbl" id="time-label">Uhrzeiten</span>
+        <div id="times"></div>
+        <button type="button" id="add-time" class="quiet">Weitere Uhrzeit</button>
+      </div>
+    </div>
+    <p id="summary" class="note" aria-live="polite"></p>
+    <p class="error" id="sd-error" role="alert"></p>
+    <div class="actions"><button type="submit" class="primary" id="sd-save">Hinzufügen</button><button type="button" class="quiet" data-close>Abbrechen</button></div>
+  </form>
+</dialog>
+
+<dialog id="settings-dialog" aria-labelledby="set-title">
+  <form method="dialog" id="settings-form">
+    <h2 id="set-title">Einstellungen</h2>
+    <fieldset>
+      <legend>Quelle des Zählerstands</legend>
+      <div class="radios">
+        <label><input type="radio" name="source" value="openhab"> openHAB</label>
+        <label><input type="radio" name="source" value="homeassistant"> Home Assistant</label>
+      </div>
+      <label>Adresse <input name="source_url" type="url" autocomplete="off"></label>
+      <label>API-Token <input name="source_token" type="password" autocomplete="new-password"></label>
+      <p class="hint" id="token-hint"></p>
+      <label class="check"><input name="source_verify_tls" type="checkbox"> TLS-Zertifikat prüfen (bei https)</label>
+      <button type="button" id="load-items">Speichern und Items laden</button>
+      <p class="result" id="items-result" aria-live="polite"></p>
+      <label><span id="item-label">Item</span> <input name="source_item" list="items" autocomplete="off" spellcheck="false"></label>
+      <datalist id="items"></datalist>
+      <label>Einheit, falls das Item keine liefert
+        <select name="source_unit"><option>kWh</option><option>Wh</option><option>MWh</option></select></label>
+    </fieldset>
+    <fieldset>
+      <legend>Tibber-Konto</legend>
+      <label>E-Mail <input name="tibber_email" type="email" autocomplete="off"></label>
+      <label>Passwort <input name="tibber_password" type="password" autocomplete="new-password"></label>
+      <button type="button" id="load-meters">Speichern und Anmeldung prüfen</button>
+      <p class="result" id="meters-result" aria-live="polite"></p>
+      <label>Zähler <select id="meter"></select></label>
+    </fieldset>
+    <fieldset>
+      <legend>Prüfen und Wiederholen</legend>
+      <label>Nachkommastellen
+        <select name="rounding"><option value="down">weglassen (wie beim Ablesen)</option><option value="half_up">kaufmännisch runden</option></select></label>
+      <label>Höchstens plausibel, in kWh pro Tag (0 = nicht prüfen) <input name="max_kwh_per_day" type="number" min="0" step="1"></label>
+      <div class="pair">
+        <label>Neue Versuche bei Fehlern <input name="retry_count" type="number" min="0" max="50"></label>
+        <label>Abstand in Minuten <input name="retry_minutes" type="number" min="1" max="720"></label>
+      </div>
+      <label>Verpasste Termine nachholen, bis zu Stunden <input name="catchup_hours" type="number" min="0" max="168"></label>
+    </fieldset>
+    <p class="error" id="set-error" role="alert"></p>
+    <div class="actions"><button type="submit" class="primary">Speichern</button><button type="button" class="quiet" data-close>Schließen</button></div>
+  </form>
+</dialog>
+
+<dialog id="send-dialog" aria-labelledby="send-title">
+  <form method="dialog" id="send-form">
+    <h2 id="send-title">Zählerstand jetzt senden?</h2>
+    <p id="send-text"></p>
+    <label class="check"><input type="checkbox" id="force"> Ohne Plausibilitätsprüfung senden, zum Beispiel nach einem Zählerwechsel</label>
+    <p class="error" id="send-error" role="alert"></p>
+    <div class="actions"><button type="submit" class="primary">Jetzt senden</button><button type="button" class="quiet" data-close>Abbrechen</button></div>
+  </form>
+</dialog>
+<script src="/static/vendor/flatpickr.min.js"></script>
+<script src="/static/vendor/flatpickr-de.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
